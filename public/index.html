@@ -1548,21 +1548,42 @@ var WEBHOOK_TOKEN = '4453644d8e27f253966837ff9f17566b8e1eb3cd50ce4f15'; // Beare
 
 /* Monta os campos de atribuição pro payload do lead (só campos não-vazios).
    'canal' é um rótulo amigável derivado; os utm_, gclid e fbclid crus vão junto. */
+/* Detecta o app pelo navegador interno (User-Agent). É assim que se descobre
+   bio do Insta / WhatsApp / TikTok quando não tem UTM nem referrer. */
+function appDoUA(ua){
+  if(/Instagram/i.test(ua)) return 'instagram';
+  if(/FBAN|FBAV|FB_IAB|FBIOS|FB4A/i.test(ua)) return 'facebook';
+  if(/WhatsApp/i.test(ua)) return 'whatsapp';
+  if(/BytedanceWebview|musical_ly|TikTok|Trill/i.test(ua)) return 'tiktok';
+  if(/\bLine\//i.test(ua)) return 'line';
+  if(/Twitter|\bX11.*TwitterAndroid|TwitterAndroid|TwitteriPhone/i.test(ua)) return 'twitter';
+  if(/LinkedInApp/i.test(ua)) return 'linkedin';
+  if(/Pinterest/i.test(ua)) return 'pinterest';
+  if(/Telegram/i.test(ua)) return 'telegram';
+  if(/SnapChat/i.test(ua)) return 'snapchat';
+  return '';
+}
+
 function getAtribuicao(){
   var a={};
   try{ a = JSON.parse(localStorage.getItem('ev_attr')||'{}') || {}; }catch(e){ a={}; }
   var ref = a.referrer || '';
   if(!ref){ try{ if(document.referrer && document.referrer.indexOf(location.host)===-1) ref=document.referrer; }catch(e){} }
   var host=''; try{ host = ref ? new URL(ref).hostname.replace(/^www\./,'') : ''; }catch(e){ host=''; }
+  var ua=''; try{ ua = navigator.userAgent || ''; }catch(e){ ua=''; }
+  var app = appDoUA(ua);
   var src=(a.utm_source||'').toLowerCase(), med=(a.utm_medium||'').toLowerCase();
   var canal;
   if(a.gclid || (src==='google' && (med==='cpc'||med==='paid'||med==='ppc'))) canal='google-ads';
   else if(a.fbclid || ['facebook','fb','meta','instagram','ig'].indexOf(src)>-1) canal='meta-ads';
-  else if(src) canal = med ? (src+'-'+med) : src;
-  else if(host.indexOf('google')>-1) canal='google-organico';
+  else if(src) canal = med ? (src+'-'+med) : src;                 // utm explícito
+  else if(host.indexOf('google')>-1) canal='google-organico';     // veio da busca do Google
+  else if(app==='instagram') canal='instagram-bio';               // navegador interno do Insta (bio/story/dm)
+  else if(app==='facebook') canal='facebook-app';
+  else if(app) canal=app;                                         // whatsapp, tiktok, telegram...
   else if(host.indexOf('instagram')>-1||host.indexOf('facebook')>-1||host.indexOf('fb.')>-1||host==='l.instagram.com'||host==='lm.facebook.com') canal='social';
-  else if(host) canal='referral';
-  else canal='direto';
+  else if(host) canal='referral:'+host;                           // outro site: mostra qual
+  else canal='direto';                                            // digitou/salvou — sem como saber
   var out={ canal:canal, source:canal };
   ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','fbclid'].forEach(function(k){ if(a[k]) out[k]=a[k]; });
   if(ref) out.referrer=ref;
