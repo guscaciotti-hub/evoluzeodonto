@@ -1326,6 +1326,8 @@ function enviar(e){
     page_url: location.href
   };
   if(metaTestCode){ payload.test_event_code = metaTestCode; } // só em teste; o servidor usa na CAPI
+  // Atribuição (de onde veio o clique): canal + utm_*/gclid/fbclid/referrer. Vai pro webhook e pro painel.
+  Object.assign(payload, getAtribuicao());
   console.log('Lead:', payload);
 
   // 2º destino (adicional, não substitui nada): painel Evoluze — mesma caixa de Leads dos outros sites.
@@ -1519,6 +1521,54 @@ function mascaraZapFmt(raw){
 var WEBHOOK_URL   = 'https://evoluzechat.com.br/webhook/lead';
 var WEBHOOK_TOKEN = '4453644d8e27f253966837ff9f17566b8e1eb3cd50ce4f15'; // Bearer token do Evoluze Chat (mesmo do site médico)
 
+/* ===================================================================
+   ATRIBUIÇÃO: de ONDE veio o clique (UTM / gclid / fbclid / referrer).
+   Captura na chegada e persiste (last-touch) pra sobreviver aos passos do quiz
+   e a um reload. Vai no lead pros destinos mostrarem o canal em vez de "direto".
+   =================================================================== */
+(function(){
+  try{
+    var p = new URLSearchParams(location.search);
+    var g = function(k){ var v=p.get(k); return v ? String(v).trim().slice(0,200) : ''; };
+    var novo = {};
+    ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','fbclid'].forEach(function(k){
+      var v=g(k); if(v) novo[k]=v;
+    });
+    var ref='';
+    try{ if(document.referrer && document.referrer.indexOf(location.host)===-1) ref=document.referrer.slice(0,300); }catch(e){}
+    if(Object.keys(novo).length || ref){
+      if(ref) novo.referrer=ref;
+      novo.landing=location.href.slice(0,300);
+      novo.ts=new Date().toISOString();
+      try{ localStorage.setItem('ev_attr', JSON.stringify(novo)); }catch(e){}
+      try{ if(!localStorage.getItem('ev_attr_first')) localStorage.setItem('ev_attr_first', JSON.stringify(novo)); }catch(e){}
+    }
+  }catch(e){ /* silencioso */ }
+})();
+
+/* Monta os campos de atribuição pro payload do lead (só campos não-vazios).
+   'canal' é um rótulo amigável derivado; os utm_, gclid e fbclid crus vão junto. */
+function getAtribuicao(){
+  var a={};
+  try{ a = JSON.parse(localStorage.getItem('ev_attr')||'{}') || {}; }catch(e){ a={}; }
+  var ref = a.referrer || '';
+  if(!ref){ try{ if(document.referrer && document.referrer.indexOf(location.host)===-1) ref=document.referrer; }catch(e){} }
+  var host=''; try{ host = ref ? new URL(ref).hostname.replace(/^www\./,'') : ''; }catch(e){ host=''; }
+  var src=(a.utm_source||'').toLowerCase(), med=(a.utm_medium||'').toLowerCase();
+  var canal;
+  if(a.gclid || (src==='google' && (med==='cpc'||med==='paid'||med==='ppc'))) canal='google-ads';
+  else if(a.fbclid || ['facebook','fb','meta','instagram','ig'].indexOf(src)>-1) canal='meta-ads';
+  else if(src) canal = med ? (src+'-'+med) : src;
+  else if(host.indexOf('google')>-1) canal='google-organico';
+  else if(host.indexOf('instagram')>-1||host.indexOf('facebook')>-1||host.indexOf('fb.')>-1||host==='l.instagram.com'||host==='lm.facebook.com') canal='social';
+  else if(host) canal='referral';
+  else canal='direto';
+  var out={ canal:canal, source:canal };
+  ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','fbclid'].forEach(function(k){ if(a[k]) out[k]=a[k]; });
+  if(ref) out.referrer=ref;
+  return out;
+}
+
 /* 2º destino do lead: painel Evoluze (mesma caixa de Leads dos outros sites).
    Endpoint público isolado (Supabase Edge Function 'leads-intake'), CORS liberado, sem token.
    Grava na MESMA tabela public.leads que o painel lê. Foi trocado do antigo
@@ -1538,6 +1588,10 @@ function enviarLeadPainel(p){
       verba: p.verba || '',
       classificacao: p.classificacao || ''
     };
+    // Atribuição (de onde veio o clique) — só campos preenchidos. O painel mostra Source/Medium/Campanha.
+    ['canal','utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','fbclid','referrer'].forEach(function(k){
+      if(p[k]) corpo[k]=p[k];
+    });
     fetch(PAINEL_LEADS_URL, {
       method:'POST', keepalive:true,
       headers:{'Content-Type':'application/json'},
