@@ -818,20 +818,14 @@ h2 .hl{color:var(--accent-ink)}
       <div id="sOk" class="hidden">
         <div class="done">
           <div class="tick">✓</div>
-          <h3 id="okTitulo">Recebido.</h3>
-          <p id="okTexto">Já te chamo no WhatsApp — confere lá que a gente marca o horário.</p>
+          <h3 id="okTitulo">Recebido!</h3>
+          <p id="okTexto">Seus dados já chegaram pra gente. Toque pra falar agora no WhatsApp — ou aguarda que a gente te chama.</p>
         </div>
-        <!-- Etapa de agenda: revelada só depois do webhook confirmar ok:true -->
-        <div id="agendaBox" class="agenda-box hidden">
-          <div class="agenda-tit">Escolha o melhor horário pro seu diagnóstico</div>
-          <div class="agenda-sub">Reunião de 30 min pelo Google Meet. Se preferir, também te chamo no WhatsApp.</div>
-          <iframe id="agendaFrame" class="agenda-embed" title="Agenda do diagnóstico" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
-          <a id="agendaLink" class="agenda-fallback" href="#" target="_blank" rel="noopener">A agenda não abriu? Toque aqui pra abrir em outra aba ↗</a>
-        </div>
+        <a id="okZap" class="btn btn-accent btn-block" href="#" target="_blank" rel="noopener" onclick="dispararContact()" style="margin-top:16px">Falar agora no WhatsApp</a>
       </div>
     </div>
     <div class="quiz-alt">
-      <a class="zap-alt" href="https://wa.me/5513976047672?text=Oi%2C%20vim%20pelo%20site%20e%20quero%20agendar%20meu%20diagn%C3%B3stico%20de%20capta%C3%A7%C3%A3o." target="_blank" rel="noopener" onclick="dispararContact()">Prefere falar direto? Me chama no WhatsApp</a>
+      <a id="zapAlt" class="zap-alt" href="https://wa.me/5513982287720?text=Oi%2C%20vim%20pelo%20site%20e%20quero%20agendar%20meu%20diagn%C3%B3stico%20de%20capta%C3%A7%C3%A3o." target="_blank" rel="noopener" onclick="dispararContact()">Prefere falar direto? Me chama no WhatsApp</a>
     </div>
   </div>
 </section>
@@ -1330,37 +1324,20 @@ function enviar(e){
   Object.assign(payload, getAtribuicao());
   console.log('Lead:', payload);
 
-  // 2º destino (adicional, não substitui nada): painel Evoluze — mesma caixa de Leads dos outros sites.
+  // Destino do lead: painel/CRM Evoluze (Edge Function), que GRAVA o lead e já AVISA o Gustavo
+  // no WhatsApp (CallMeBot). Sem agente/EvoluzeChat na jogada.
   // Fire-and-forget: dispara em segundo plano e, se falhar, ignora silenciosamente (não trava a experiência).
   enviarLeadPainel(payload);
 
-  // Tela final aparece na hora, em estado neutro (não promete WhatsApp até o backend confirmar).
-  telaFinal(payload, null);
+  // Conversões disparam AQUI, no envio: o lead passou na validação e foi salvo.
+  // Não dependem mais da resposta de nenhum agente.
+  dispararLeadMeta(payload.classificacao, metaEventId, metaTestCode);
+  dispararConversaoGoogle(metaEventId);
+
+  // Tela final + botão pro lead falar no WhatsApp na hora.
+  telaFinal(payload);
   show('sOk');
   paint(4);
-
-  // Envia o lead pro webhook do agente Evoluze Comercial — sempre, em qualquer endereço (github.io ou domínio final).
-  try{
-    fetch(WEBHOOK_URL, {
-      method:'POST', keepalive:true,
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+WEBHOOK_TOKEN},
-      body: JSON.stringify(payload)
-    }).then(function(r){
-      return r.text().then(function(txt){
-        var j={}; try{ j=JSON.parse(txt); }catch(e){}
-        if(!r.ok) console.error('Webhook HTTP '+r.status, j||txt);
-        // Conversões: SÓ quando o webhook confirma ok:true. Nunca no erro, no clique ou no load.
-        if(r.ok && j && j.ok===true){
-          dispararLeadMeta(payload.classificacao, metaEventId, metaTestCode);
-          dispararConversaoGoogle(metaEventId);
-          mostrarAgenda(payload);   // revela a etapa de agendamento embutida
-        }
-        telaFinal(payload, r.ok ? (j.sent!==false) : false);
-      });
-    }).catch(function(err){
-      console.error('Webhook: falha de rede/CORS', err);
-    });
-  }catch(err){ console.error('Webhook: erro', err); }
 }
 
 /* Classificação derivada no site (mesma régua do médico):
@@ -1416,46 +1393,18 @@ function dispararConversaoGoogle(txid){
   }catch(err){ console.error('[gads] erro na conversão', err); }
 }
 
-/* Tela final. sent: true = 1ª mensagem saiu no WhatsApp; false = lead salvo sem mensagem;
-   null = ainda sem resposta. A agenda embutida é revelada à parte (mostrarAgenda) no ok:true. */
-var LINK_AGENDA = 'https://evoluzechat.com.br/agenda/public/12';
-function telaFinal(p, sent){
-  var t=document.getElementById('okTitulo'), x=document.getElementById('okTexto');
-  t.textContent='Recebido!';
-  if(sent===null){
-    x.textContent='Confirmando seu envio…';
-  } else if(sent===true){
-    x.textContent='Já te chamei no WhatsApp. Se quiser adiantar, escolha o melhor horário aqui embaixo.';
-  } else {
-    x.textContent='Agora escolha o melhor horário pro seu diagnóstico aqui embaixo. Em instantes também falo com você.';
+/* Tela final: confirma o recebimento e arma o botão de WhatsApp já com o nome do lead. */
+function telaFinal(p){
+  var t=document.getElementById('okTitulo'), x=document.getElementById('okTexto'), btn=document.getElementById('okZap');
+  if(t) t.textContent='Recebido!';
+  if(x) x.textContent='Seus dados já chegaram pra gente. Toque pra falar agora no WhatsApp — ou aguarda que a gente te chama.';
+  if(btn){
+    var nm=(p&&p.nome)?(' ('+p.nome+')'):'';
+    var txt='Oi! Acabei de preencher o formulário no site'+nm+' e quero agendar meu diagnóstico de captação.';
+    btn.href='https://wa.me/'+ZAP_CONTATO+'?text='+encodeURIComponent(txt);
   }
 }
 
-/* Revela a etapa de agendamento com a agenda do EvoluzeChat embutida, pré-preenchida. */
-function mostrarAgenda(p){
-  try{
-    var box=document.getElementById('agendaBox'), fr=document.getElementById('agendaFrame'), lk=document.getElementById('agendaLink');
-    if(!box||!fr) return;
-    var url=LINK_AGENDA+'?nome='+encodeURIComponent(p.nome||'')+'&whatsapp='+encodeURIComponent(p.whatsapp||'')+'&email=';
-    if(!fr.getAttribute('src')) fr.setAttribute('src',url);  // carrega a agenda só agora, já pré-preenchida
-    if(lk) lk.href=url;
-    box.classList.remove('hidden');
-  }catch(e){ console.error('agenda: erro ao abrir', e); }
-}
-
-/* Evento Schedule do Meta (pixel 935094829284493), disparado quando o agendamento conclui.
-   event_id próprio; não altera o evento Lead. (CAPI de Schedule exigiria envio ao VPS — não configurado.) */
-var scheduleFeito=false;
-function dispararSchedule(){
-  if(scheduleFeito) return; scheduleFeito=true;
-  if(window.__EV_PREVIEW && !/[?&]envioreal=1/.test(location.search)){ console.log('[pixel] Schedule suprimido (preview)'); return; }
-  try{
-    if(typeof fbq!=='function'){ console.log('[pixel] Schedule suprimido (fbq indisponível)'); return; }
-    var id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():('sch-'+Date.now().toString(36));
-    fbq('track','Schedule',{content_name:'agendamento-odonto',content_category:'odonto'},{eventID:id});
-    console.log('[pixel] Schedule enviado', id);
-  }catch(e){ console.error('[pixel] Schedule erro', e); }
-}
 /* Evento Contact do Meta (pixel 935094829284493): clique no "Me chama no WhatsApp".
    event_id próprio; NÃO dispara Lead. Não dispara com ?preview=1. (CAPI de Contact exigiria VPS — não configurado.) */
 function dispararContact(){
@@ -1467,15 +1416,6 @@ function dispararContact(){
     console.log('[pixel] Contact enviado', id);
   }catch(e){ console.error('[pixel] Contact erro', e); }
 }
-
-/* Ouve o iframe da agenda (EvoluzeChat) sinalizar conclusão. Best-effort: depende da agenda emitir postMessage. */
-window.addEventListener('message', function(ev){
-  try{
-    if(typeof ev.origin!=='string' || ev.origin.indexOf('evoluzechat.com.br')<0) return;
-    var d=ev.data, s=(typeof d==='string')?d:JSON.stringify(d||'');
-    if(/agendad|scheduled|booked|appointment|confirmad/i.test(s)) dispararSchedule();
-  }catch(e){}
-});
 
 /* ===== Validação/formatação do WhatsApp (celular BR real) ===== */
 var DDDS_VALIDOS='11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38 41 42 43 44 45 46 47 48 49 51 53 54 55 61 62 63 64 65 66 67 68 69 71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 92 93 94 95 96 97 98 99'.split(' ');
@@ -1517,9 +1457,13 @@ function mascaraZapFmt(raw){
   avalia();
 })();
 
-// Webhook do agente Evoluze Comercial (o mesmo do site médico). Para trocar, edite aqui.
-var WEBHOOK_URL   = 'https://evoluzechat.com.br/webhook/lead';
-var WEBHOOK_TOKEN = '4453644d8e27f253966837ff9f17566b8e1eb3cd50ce4f15'; // Bearer token do Evoluze Chat (mesmo do site médico)
+// Número do WhatsApp que recebe os leads (botão "Falar agora" + link alternativo). Troque aqui se precisar.
+var ZAP_CONTATO = '5513982287720';
+// Arma o link alternativo de WhatsApp (abaixo do quiz) com esse número, mantendo a mensagem de identificação.
+(function(){ try{
+  var a=document.getElementById('zapAlt');
+  if(a) a.href='https://wa.me/'+ZAP_CONTATO+'?text='+encodeURIComponent('Oi, vim pelo site e quero agendar meu diagnóstico de captação.');
+}catch(e){} })();
 
 /* ===================================================================
    ATRIBUIÇÃO: de ONDE veio o clique (UTM / gclid / fbclid / referrer).
